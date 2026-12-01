@@ -1,12 +1,10 @@
-contourpy==1.3.3
-cycler==0.12.1
-fonttools==4.62.1
-kiwisolver==1.5.0
-matplotlib==3.10.8
-numpy==2.4.4
-opencv-python==4.13.0.92
-packaging==26.0
-pillow==12.2.0
-pyparsing==3.3.2
-python-dateutil==2.9.0.post0
-six==1.17.0
+# Python 3.10-compatible project dependencies.
+# Do not pin transitive packages from a different Python installation here.
+easyocr>=1.7.2,<2
+fastapi>=0.115,<1
+numpy>=1.24,<2.0
+opencv-python>=4.8,<5
+pytest>=8.0,<9
+python-multipart>=0.0.9,<1
+ultralytics>=8.3,<9
+uvicorn[standard]>=0.30,<1

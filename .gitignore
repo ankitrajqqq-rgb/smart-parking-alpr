@@ -1,12 +1,22 @@
+# Python virtual environments & cache
+.venv/
 venv/
 venv310/
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+.pytest_cache/
 
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/
+
+# Local SQLite database & uploaded demo media
 parking.db
-*.db
+parking.db-wal
+parking.db-shm
+uploads/
 
-*.pt
-.env
+# Editor / OS clutter
+.vscode/
+tempCodeRunnerFile.py
+.DS_Store
