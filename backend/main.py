@@ -88,6 +88,7 @@ def generate_random_indian_plate() -> str:
 
 def build_state_payload(db: ParkingDB, manager: ParkingManager, engine: ALPREngine) -> Dict[str, Any]:
     return {
+        "cloud_sync": db.is_cloud_enabled,
         "kpis": manager.get_kpis(),
         "slots": manager.get_slots_snapshot(),
         "pending_payments": manager.get_pending_payments(),
@@ -121,9 +122,31 @@ def create_app(
         manager.hydrate()
         if start_engine:
             engine.start()
-        yield
-        if start_engine:
-            engine.stop()
+
+        sync_task: Optional[asyncio.Task] = None
+
+        async def cloud_sync_loop() -> None:
+            while True:
+                await asyncio.sleep(2.0)
+                try:
+                    changed = await asyncio.to_thread(manager.sync_from_db)
+                    if changed and ws_manager.active:
+                        await ws_manager.broadcast_json(
+                            build_state_payload(parking_db, manager, engine)
+                        )
+                except Exception:
+                    pass
+
+        if parking_db.is_cloud_enabled:
+            sync_task = asyncio.create_task(cloud_sync_loop())
+
+        try:
+            yield
+        finally:
+            if sync_task:
+                sync_task.cancel()
+            if start_engine:
+                engine.stop()
 
     app = FastAPI(title="AI Smart Parking ALPR Command Center", lifespan=lifespan)
     app.add_middleware(

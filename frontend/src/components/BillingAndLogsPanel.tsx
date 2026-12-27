@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { CheckCircle2, Download, QrCode, Receipt, Search } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import { edgeUrl } from "../lib/config";
 import type { DailyRevenuePoint, ParkingSession, ParkingSettings } from "../types";
 
 interface BillingAndLogsPanelProps {
@@ -174,7 +175,7 @@ export function BillingAndLogsPanel({
             Session Logs
           </h3>
           <a
-            href="/api/sessions/export"
+            href={edgeUrl("/api/sessions/export")}
             className="inline-flex items-center gap-1 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
           >
             <Download className="h-3 w-3" />

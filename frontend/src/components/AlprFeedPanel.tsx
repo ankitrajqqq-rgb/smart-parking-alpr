@@ -9,11 +9,13 @@ import {
   Upload,
   Video,
 } from "lucide-react";
+import { edgeUrl } from "../lib/config";
 import type { AlprSnapshot, ParkingSession, VehicleType } from "../types";
 
 interface AlprFeedPanelProps {
   alpr: AlprSnapshot;
   activeSessions: ParkingSession[];
+  edgeOnline: boolean;
   onSwitchSource: (mode: "webcam" | "media" | "simulator") => Promise<void>;
   onUploadMedia: (file: File) => Promise<void>;
   onSimEntry: (plate?: string, vehicleType?: VehicleType) => Promise<void>;
@@ -24,6 +26,7 @@ interface AlprFeedPanelProps {
 export function AlprFeedPanel({
   alpr,
   activeSessions,
+  edgeOnline,
   onSwitchSource,
   onUploadMedia,
   onSimEntry,
@@ -97,17 +100,31 @@ export function AlprFeedPanel({
         </div>
       </div>
 
-      {/* MJPEG Stream */}
+      {/* MJPEG Stream or Remote Cloud Fallback */}
       <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
-        <img
-          src="/api/video_feed"
-          alt="ALPR Camera Stream"
-          className="h-full w-full object-contain"
-        />
-        <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5 rounded bg-zinc-950/80 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-300 border border-zinc-800">
-          <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
-          MJPEG // best.pt
-        </div>
+        {edgeOnline ? (
+          <>
+            <img
+              src={edgeUrl("/api/video_feed")}
+              alt="ALPR Camera Stream"
+              className="h-full w-full object-contain"
+            />
+            <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5 rounded bg-zinc-950/80 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-zinc-300 border border-zinc-800">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
+              MJPEG // best.pt
+            </div>
+          </>
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-[11px] font-medium text-sky-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" />
+              Edge Camera Offline — Cloud Sync Active
+            </span>
+            <p className="max-w-xs text-[11px] text-zinc-500">
+              Live MJPEG video and simulator controls run on your local FastAPI edge server. Slot & payment state continues syncing via Supabase.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Detected Plate Card */}

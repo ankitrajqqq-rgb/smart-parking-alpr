@@ -18,21 +18,103 @@ PLATE_PATTERN = r"^[A-Z]{2}[0-9]{2}[A-Z]{1,2}[0-9]{3,4}$"
 VEHICLE_CLASSES = ("car", "motorcycle", "bus", "truck")
 
 
+_OCR_ALLOWLIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+_TO_LETTER = str.maketrans({"0": "O", "1": "I", "2": "Z", "4": "A", "5": "S", "6": "G", "8": "B"})
+_TO_DIGIT = str.maketrans({"O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "Z": "2", "A": "4", "S": "5", "G": "6", "T": "7", "B": "8"})
+
+
 def preprocess_plate(plate_crop: np.ndarray) -> np.ndarray:
-    """Enhance plate contrast via CLAHE + adaptive thresholding for EasyOCR."""
+    """Enhance plate contrast via CLAHE + 3x bicubic upscaling for EasyOCR."""
     gray = cv2.cvtColor(plate_crop, cv2.COLOR_BGR2GRAY)
     gray = cv2.bilateralFilter(gray, 11, 17, 17)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     enhanced = clahe.apply(gray)
-    thresh = cv2.adaptiveThreshold(
-        enhanced,
-        255,
-        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-        cv2.THRESH_BINARY,
-        15,
-        5,
-    )
-    return cv2.resize(thresh, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    return cv2.resize(enhanced, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+
+
+def _coerce_plate_layout(candidate: str, series_len: int) -> Optional[str]:
+    """Coerce a 9 or 10 char string into LL DD L{series_len} D{3,4} if valid."""
+    if len(candidate) < 8 or len(candidate) > 10:
+        return None
+    p_state = candidate[:2].translate(_TO_LETTER)
+    p_rto = candidate[2:4].translate(_TO_DIGIT)
+    p_series = candidate[4 : 4 + series_len].translate(_TO_LETTER)
+    p_num = candidate[4 + series_len :].translate(_TO_DIGIT)
+    normalized = f"{p_state}{p_rto}{p_series}{p_num}"
+    if re.match(PLATE_PATTERN, normalized):
+        return normalized
+    return None
+
+
+def normalize_indian_plate(raw_text: str) -> Optional[str]:
+    """Extract and normalize an Indian license plate from noisy OCR text."""
+    cleaned = re.sub(r"[^A-Z0-9]", "", raw_text.strip().upper())
+    if cleaned.startswith("IND") and len(cleaned) > 11:
+        cleaned = cleaned[3:]
+    if len(cleaned) < 8:
+        return None
+
+    # Exact match without any substitution or trimming first.
+    if re.match(PLATE_PATTERN, cleaned):
+        return cleaned
+
+    # Try full-string layout coercion, then sliding windows (e.g. border noise like PMHZODV23661).
+    windows: List[str] = []
+    if 8 <= len(cleaned) <= 10:
+        windows.append(cleaned)
+    for win_len in (10, 9, 8):
+        if len(cleaned) >= win_len:
+            for start in range(len(cleaned) - win_len + 1):
+                sub = cleaned[start : start + win_len]
+                if sub not in windows:
+                    windows.append(sub)
+
+    for sub in windows:
+        if re.match(PLATE_PATTERN, sub):
+            return sub
+
+    for sub in windows:
+        # Try 2-letter series first for 10-char plates, 1-letter then 2-letter for 9-char.
+        series_orders = (2, 1) if len(sub) == 10 else (1, 2)
+        for s_len in series_orders:
+            coerced = _coerce_plate_layout(sub, s_len)
+            if coerced:
+                return coerced
+    return None
+
+
+def _extract_plate_from_candidates(
+    candidates: List[Any], min_conf: float = 0.25
+) -> Tuple[Optional[str], float]:
+    """Pick the best valid Indian plate from single or multi-box EasyOCR outputs."""
+    if not candidates:
+        return None, 0.0
+
+    # Sort left-to-right by bounding box x1 so split plates (e.g. HR98 + AA7777) join cleanly.
+    sorted_items = sorted(candidates, key=lambda c: c[0][0][0] if c[0] else 0)
+    best_text: Optional[str] = None
+    best_prob = 0.0
+
+    tokens: List[Tuple[str, float]] = []
+    for _, raw_text, prob in sorted_items:
+        cleaned = re.sub(r"[^A-Z0-9]", "", raw_text.strip().upper())
+        if not cleaned or cleaned == "IND":
+            continue
+        tokens.append((cleaned, float(prob)))
+        if float(prob) >= min_conf:
+            plate = normalize_indian_plate(cleaned)
+            if plate and float(prob) > best_prob:
+                best_text, best_prob = plate, float(prob)
+
+    if len(tokens) > 1:
+        combined = "".join(t for t, _ in tokens)
+        avg_prob = sum(p for _, p in tokens) / len(tokens)
+        if avg_prob >= min_conf:
+            plate = normalize_indian_plate(combined)
+            if plate and avg_prob > best_prob:
+                best_text, best_prob = plate, avg_prob
+
+    return best_text, best_prob
 
 
 def format_indian_plate(plate: str) -> str:
@@ -150,17 +232,19 @@ class ALPREngine:
                 return
             plate_crop, vehicle_type = job
             try:
-                thresh = preprocess_plate(plate_crop)
+                enhanced = preprocess_plate(plate_crop)
                 assert self.reader is not None
-                candidates = self.reader.readtext(thresh)
-                best_text: Optional[str] = None
-                best_prob = 0.0
+                candidates = self.reader.readtext(enhanced, allowlist=_OCR_ALLOWLIST)
+                best_text, best_prob = _extract_plate_from_candidates(candidates)
 
-                for _, raw_text, prob in candidates:
-                    cleaned = re.sub(r"[^A-Z0-9]", "", raw_text.strip().upper())
-                    if prob >= 0.5 and re.match(PLATE_PATTERN, cleaned):
-                        if prob > best_prob:
-                            best_text, best_prob = cleaned, float(prob)
+                if not best_text:
+                    _, otsu = cv2.threshold(
+                        enhanced, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+                    )
+                    otsu_candidates = self.reader.readtext(
+                        otsu, allowlist=_OCR_ALLOWLIST
+                    )
+                    best_text, best_prob = _extract_plate_from_candidates(otsu_candidates)
 
                 while True:
                     try:
@@ -407,6 +491,16 @@ class ALPREngine:
             while True:
                 plate_crop, text, prob, vehicle_type = self.ocr_results.get_nowait()
                 if not text:
+                    if plate_crop.size and self.latest_detection.get("plate") is None:
+                        with self._lock:
+                            self.latest_detection["cropped_plate_b64"] = encode_image_b64(
+                                plate_crop
+                            )
+                            self.latest_detection["vehicle_type"] = vehicle_type
+                            self.latest_detection["event_message"] = (
+                                "Plate localized — reading characters..."
+                            )
+                        self._notify()
                     continue
 
                 self.latest_text = text

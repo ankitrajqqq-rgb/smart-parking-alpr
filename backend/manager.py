@@ -43,6 +43,33 @@ class ParkingManager:
             ]
             self._recompute_barrier_state()
 
+    def sync_from_db(self) -> bool:
+        """Refresh active slots from DB and open barrier if an external payment completed."""
+        with self._lock:
+            prev_ids = {s["id"] for s in self.occupied_slots.values()}
+            prev_pending = {
+                s["id"]
+                for s in self.occupied_slots.values()
+                if s["status"] == "PENDING_PAYMENT"
+            }
+            active = self.db.get_active_sessions()
+            new_ids = {s["id"] for s in active}
+
+            # If a previously tracked session is no longer active (paid via Driver Portal),
+            # open the exit barrier briefly.
+            if prev_ids - new_ids:
+                self._barrier_open_until = datetime.now().timestamp() + 4.0
+                self.hydrate()
+                return True
+
+            new_pending = {
+                s["id"] for s in active if s["status"] == "PENDING_PAYMENT"
+            }
+            if new_ids != prev_ids or new_pending != prev_pending:
+                self.hydrate()
+                return True
+            return False
+
     def _recompute_barrier_state(self) -> None:
         has_pending = any(
             s["status"] == "PENDING_PAYMENT" for s in self.occupied_slots.values()
