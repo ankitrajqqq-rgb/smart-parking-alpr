@@ -329,14 +329,21 @@ def render_boom_barrier_card(pending_df: pd.DataFrame) -> None:
 def render_2d_parking_grid(df: pd.DataFrame, total_slots: int) -> None:
     """Render a 5-column live 2D Parking Lot Map for Slot 1..N."""
     active_by_slot: dict[int, pd.Series] = {}
+    unpaid_by_slot: dict[int, pd.Series] = {}
+    seen_slots: set[int] = set()
 
     for _, row in df.iterrows():
         slot_val = row.get("slot")
         if pd.isna(slot_val):
             continue
         slot_num = int(slot_val)
-        if pd.isna(row["exit_time"]) and slot_num not in active_by_slot:
+        if slot_num in seen_slots:
+            continue
+        seen_slots.add(slot_num)
+        if pd.isna(row["exit_time"]):
             active_by_slot[slot_num] = row
+        elif int(row["paid"] or 0) == 0:
+            unpaid_by_slot[slot_num] = row
 
     for start in range(1, total_slots + 1, 5):
         cols = st.columns(5)
@@ -361,6 +368,27 @@ def render_2d_parking_grid(df: pd.DataFrame, total_slots: int) -> None:
                             <div class="slot-meta">
                                 In: {entry_txt}<br/>
                                 Dwell: <strong>{dwell}</strong>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                elif slot_num in unpaid_by_slot:
+                    row = unpaid_by_slot[slot_num]
+                    plate = _esc(row["plate"])
+                    exit_txt = _esc(row["exit_time"] or "—")
+                    amt = float(row["amount"] or 0.0)
+                    st.markdown(
+                        f"""
+                        <div class="slot-card slot-unpaid">
+                            <div class="slot-top">
+                                <span>SLOT #{slot_num}</span>
+                                <span class="slot-badge badge-amb">EXITING / UNPAID</span>
+                            </div>
+                            <div class="slot-plate">🚗 {plate}</div>
+                            <div class="slot-meta">
+                                Exit: {exit_txt}<br/>
+                                Due: <strong>₹{amt:.2f}</strong>
                             </div>
                         </div>
                         """,
